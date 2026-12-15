@@ -2,6 +2,8 @@ name: Build LineageOS 23.2 Kernel (beyond1lte)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [beyond1lte-usb-mass-storage]
 
 env:
   # Pinned in build.config.universal9820 of this repo.

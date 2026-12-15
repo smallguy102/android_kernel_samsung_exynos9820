@@ -63,10 +63,12 @@ jobs:
           rm -rf AnyKernel3/.git
           sed -i \
             -e 's/^do.devicecheck=.*/do.devicecheck=0/' \
+            -e 's|^BLOCK=.*|BLOCK=/dev/block/by-name/boot;|' \
             -e 's/^block=.*/block=auto;/' \
             -e 's/^is_slot_device=.*/is_slot_device=auto;/' \
             AnyKernel3/anykernel.sh
-          grep -E '^(do.devicecheck|block|is_slot_device)=' AnyKernel3/anykernel.sh
+          grep -E '^(do.devicecheck|BLOCK|block|is_slot_device)=' AnyKernel3/anykernel.sh
+          grep -q '^BLOCK=/dev/block/by-name/boot;' AnyKernel3/anykernel.sh || { echo 'BLOCK not patched'; exit 1; }
           (cd AnyKernel3 && zip -r9 ../beyond1lte-los23.2-mass-storage.zip . -x '.git*' 'README.md' '*placeholder')
 
       - name: Upload kernel zip

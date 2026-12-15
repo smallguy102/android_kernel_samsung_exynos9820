@@ -3,45 +3,80 @@ name: Build LineageOS 23.2 Kernel (beyond1lte)
 on:
   workflow_dispatch:
 
+env:
+  # Pinned in build.config.universal9820 of this repo.
+  CLANG_VERSION: clang-4691093
+  DEFCONFIG: exynos9820-beyond1lte_defconfig
+
 jobs:
   build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 120
     steps:
-      - name: Checkout Kernel Source
+      - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
           ref: lineage-23.2
           fetch-depth: 1
 
-      - name: Install Build Dependencies & Clang
+      - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev lz4 python3 wget zip
-          mkdir -p clang
-          wget -q https://googlesource.com -O clang.tar.gz
-          tar -xzf clang.tar.gz -C clang
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libssl-dev libncurses5-dev lz4 python3 wget zip
 
-      - name: Enable USB Mass Storage in Defconfig
+      - name: Fetch pinned Clang
         run: |
-          echo "CONFIG_USB_CONFIGFS_MASS_STORAGE=y" >> arch/arm64/configs/exynos9820-beyond1lte_defconfig
-          echo "CONFIG_USB_F_MASS_STORAGE=y" >> arch/arm64/configs/exynos9820-beyond1lte_defconfig
+          mkdir -p "$GITHUB_WORKSPACE/clang"
+          curl -fsSL \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/${CLANG_VERSION}.tar.gz" \
+            | tar -xz -C "$GITHUB_WORKSPACE/clang"
+          test -x "$GITHUB_WORKSPACE/clang/bin/clang" || { echo "clang not found after extract"; ls -R "$GITHUB_WORKSPACE/clang" | head -50; exit 1; }
+          "$GITHUB_WORKSPACE/clang/bin/clang" --version
+          echo "$GITHUB_WORKSPACE/clang/bin" >> "$GITHUB_PATH"
 
-      - name: Compile Kernel Image
+      - name: Enable CONFIGFS mass storage in defconfig
         run: |
-          export PATH="$PWD/clang/bin:$PATH"
-          make O=out ARCH=arm64 exynos9820-beyond1lte_defconfig exynos9820_user.cfg
-          make -j$(nproc) O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- Image
+          set -euo pipefail
+          DEFCONF="arch/arm64/configs/${DEFCONFIG}"
+          test -f "$DEFCONF"
+          # The stock defconfig has this option explicitly disabled. Replace that line
+          # so there is exactly one setting. CONFIG_USB_CONFIGFS_MASS_STORAGE selects
+          # CONFIG_USB_F_MASS_STORAGE (see drivers/usb/gadget/Kconfig).
+          sed -i 's/^# CONFIG_USB_CONFIGFS_MASS_STORAGE is not set$/CONFIG_USB_CONFIGFS_MASS_STORAGE=y/' "$DEFCONF"
+          grep -q '^CONFIG_USB_CONFIGFS_MASS_STORAGE=y$' "$DEFCONF" || \
+            echo 'CONFIG_USB_CONFIGFS_MASS_STORAGE=y' >> "$DEFCONF"
 
-      - name: Package AnyKernel3 Flashable Zip
+      - name: Compile kernel Image
         run: |
-          git clone --depth=1 https://github.com AnyKernel3
+          set -euo pipefail
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            "$DEFCONFIG"
+          # Hard check: the feature must resolve to =y after dependencies are applied.
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig
+          grep -q '^CONFIG_USB_CONFIGFS_MASS_STORAGE=y$' out/.config || \
+            { echo "CONFIG_USB_CONFIGFS_MASS_STORAGE did not resolve to =y"; exit 1; }
+          grep -q '^CONFIG_USB_F_MASS_STORAGE=y$' out/.config || \
+            { echo "CONFIG_USB_F_MASS_STORAGE did not resolve to =y"; exit 1; }
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- Image
+
+      - name: Package AnyKernel3 flashable zip
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp out/arch/arm64/boot/Image AnyKernel3/
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's/block=\/dev\/block\/platform\/omap\/omap_hsmmc.0\/by-name\/boot;/block=auto;/g' AnyKernel3/anykernel.sh
-          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
-          cd AnyKernel3 && zip -r9 ../beyond1lte-los23.2-mass-storage.zip * -x .git README.md *placeholder
+          rm -rf AnyKernel3/.git
+          sed -i \
+            -e 's/^do.devicecheck=.*/do.devicecheck=0/' \
+            -e 's/^block=.*/block=auto;/' \
+            -e 's/^is_slot_device=.*/is_slot_device=auto;/' \
+            AnyKernel3/anykernel.sh
+          grep -E '^(do.devicecheck|block|is_slot_device)=' AnyKernel3/anykernel.sh
+          (cd AnyKernel3 && zip -r9 ../beyond1lte-los23.2-mass-storage.zip . -x '.git*' 'README.md' '*placeholder')
 
-      - name: Upload Kernel Zip
+      - name: Upload kernel zip
         uses: actions/upload-artifact@v4
         with:
           name: beyond1lte-los23.2-mass-storage

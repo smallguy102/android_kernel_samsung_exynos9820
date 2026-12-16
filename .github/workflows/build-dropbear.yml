@@ -2,6 +2,8 @@ name: Build static Dropbear (arm64)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dropbear-module]
 
 jobs:
   build:

@@ -28,7 +28,8 @@ jobs:
             --disable-zlib --disable-lastlog --disable-utmp --disable-utmpx \
             --disable-wtmp --disable-wtmpx --disable-loginfunc --disable-pututxline \
             --disable-pam \
-            CC=aarch64-linux-gnu-gcc LDFLAGS=-static
+            CC=aarch64-linux-gnu-gcc LDFLAGS=-static \
+            CFLAGS='-DDROPBEAR_SVR_PASSWORD_AUTH=0'
           make -j"$(nproc)" PROGRAMS="dropbear dropbearkey" SCPPROGRESS=0
           aarch64-linux-gnu-strip dropbear dropbearkey
 

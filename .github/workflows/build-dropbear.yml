@@ -1,0 +1,47 @@
+name: Build static Dropbear (arm64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross make autoconf git file
+
+      - name: Fetch Dropbear source
+        run: git clone --depth=1 https://github.com/mkj/dropbear dropbear
+
+      - name: Build static dropbear and dropbearkey
+        working-directory: dropbear
+        run: |
+          set -euo pipefail
+          autoconf
+          ./configure --host=aarch64-linux-gnu --enable-static \
+            --disable-zlib --disable-lastlog --disable-utmp --disable-utmpx \
+            --disable-wtmp --disable-wtmpx --disable-loginfunc --disable-pututxline \
+            --disable-pam \
+            CC=aarch64-linux-gnu-gcc LDFLAGS=-static
+          make -j"$(nproc)" PROGRAMS="dropbear dropbearkey" SCPPROGRESS=0
+          aarch64-linux-gnu-strip dropbear dropbearkey
+
+      - name: Verify binaries
+        working-directory: dropbear
+        run: |
+          set -euo pipefail
+          file dropbear dropbearkey
+          file dropbear | grep -q 'ARM aarch64' || { echo "not aarch64"; exit 1; }
+          file dropbear | grep -q 'statically linked' || { echo "not static"; exit 1; }
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: dropbear-aarch64
+          path: |
+            dropbear/dropbear
+            dropbear/dropbearkey
